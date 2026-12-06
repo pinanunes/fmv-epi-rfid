@@ -4,7 +4,7 @@ import { TYPES, parseCode, encodeEpc, decodeEpc, lockPassword, randomKey, pieceN
 import { STATUS, EVENT_LABEL, FAIL_REASONS, addEvent, createItem, tagsOf, eventsOf, saveTag, importItems, toCsv, backup, restore } from './model.js';
 import { BleReader, SimReader } from './reader.js';
 
-const APP_VERSION = '0.2.1';
+const APP_VERSION = '0.2.2';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -69,9 +69,20 @@ async function scanQr() {
   const res = await openDialog(`<h2>Ler QR</h2>
     <div class="scanbox"><video class="video" playsinline muted></video><div class="aim"></div><canvas class="overlay"></canvas></div>
     <p class="small" id="hint" style="min-height:2.6em">Aponte a mira ao código. Se houver vários, toque no que quer.</p>
-    <div class="row"><button class="grow" data-n>Cancelar</button><button class="grow" data-t>Escrever código</button></div>`, async (d, done) => {
+    <div class="row"><button class="grow" data-n>Cancelar</button><button class="icon" data-l hidden aria-label="Lanterna">${ic('torch')}</button><button class="grow" data-t>Escrever código</button></div>`, async (d, done) => {
     const v = $('video', d), cv = $('canvas', d), ctx = cv.getContext('2d'), hint = $('#hint', d);
     v.srcObject = stream; await v.play().catch(() => {});
+    // torch (phone LED): on by default while scanning, toggle with the button; hidden if the camera has none
+    const track = stream.getVideoTracks()[0], lb = $('[data-l]', d);
+    const setTorch = async (on) => {
+      try { await track.applyConstraints({ advanced: [{ torch: on }] }); lb.classList.toggle('primary', on); lb.dataset.on = on ? '1' : ''; }
+      catch { lb.hidden = true; }
+    };
+    if (track.getCapabilities?.().torch) {
+      lb.hidden = false;
+      lb.onclick = () => { const on = !lb.dataset.on; setTorch(on); setSetting('torch', on); };
+      if (await getSetting('torch', true)) setTimeout(() => setTorch(true), 250);
+    }
     $('[data-n]', d).onclick = () => done(null);
     $('[data-t]', d).onclick = () => { stop = true; done('__type__'); };
     let codes = [], last = '', stable = 0, frame = 0;
@@ -534,6 +545,7 @@ views.settings = async () => {
     <div class="row"><div class="grow"><label for="rd">Potência de leitura (dBm)</label><input id="rd" type="number" min="10" max="26" data-k="readDbm" value="${await g('readDbm', 26)}"></div>
     <div class="grow"><label for="wd">Potência de gravação (dBm)</label><input id="wd" type="number" min="5" max="26" data-k="writeDbm" value="${await g('writeDbm', 12)}"></div></div>
     <label class="check" style="margin-top:14px"><input type="checkbox" id="sound" ${(await getSetting('sound', true)) ? 'checked' : ''}> Som e vibração</label>
+    <label class="check"><input type="checkbox" id="torch" ${(await getSetting('torch', true)) ? 'checked' : ''}> Acender a lanterna ao ler QR</label>
   </div>
   <div class="card"><h2>${ic('lock')} Chave de bloqueio</h2>
     <p class="small">A palavra-passe de cada etiqueta é calculada a partir desta chave e do número de série da etiqueta. <b>Todos os dispositivos têm de ter a mesma chave</b>, e sem ela não é possível regravar etiquetas. Guarde uma cópia em local seguro.</p>
@@ -557,6 +569,7 @@ views.settings = async () => {
   </div></div>`;
   $$('[data-k]').forEach((el) => (el.onchange = () => setSetting(el.dataset.k, el.value)));
   $('#sound').onchange = (e) => setSetting('sound', e.target.checked);
+  $('#torch').onchange = (e) => setSetting('torch', e.target.checked);
   $('#showKey').onclick = () => ($('#key').textContent = key);
   $('#setKey').onclick = async () => {
     const v = ((await promptBox('Chave (32 caracteres hexadecimais)')) || '').trim().toUpperCase();
