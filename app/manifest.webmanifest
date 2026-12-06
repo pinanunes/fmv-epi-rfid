@@ -1,0 +1,25 @@
+{
+  "id": "./",
+  "name": "FMV EPI · RFID",
+  "short_name": "FMV RFID",
+  "description": "Rastreio de botas, fatos e batas com etiquetas RFID e QR (FMV-ULisboa).",
+  "lang": "pt-PT",
+  "start_url": "./#/identify",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f3f4f8",
+  "theme_color": "#1f2a5a",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "Ler etiquetas", "short_name": "Ler", "url": "./#/identify", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Gravar etiqueta", "short_name": "Gravar", "url": "./#/encode", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Inspeção na devolução", "short_name": "Inspeção", "url": "./#/inspect", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}
