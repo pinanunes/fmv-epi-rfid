@@ -1,7 +1,7 @@
 // Offline-first service worker: the whole app is precached on install and always served
 // from the cache, so it opens with no network at all. A new version is downloaded in the
 // background and waits until the user taps "Atualizar" (no surprise reloads mid-task).
-const VERSION = 'fmv-epi-v2';
+const VERSION = 'fmv-epi-v3';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'icon.svg',
   'css/app.css', 'js/app.js', 'js/db.js', 'js/epc.js', 'js/model.js', 'js/reader.js',

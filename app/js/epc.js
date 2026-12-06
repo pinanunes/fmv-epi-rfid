@@ -20,15 +20,17 @@ export const hex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, '
 export const unhex = (s) => Uint8Array.from(s.match(/../g) || [], (h) => parseInt(h, 16));
 
 // "B-A12", "ba12", "https://x.pt/i/B-A12" -> {type, area, number, code}
-export function parseCode(raw) {
+// Labels printed without a type letter ("A12", as make_tags.py makes them now) are read as `dflt` (boots).
+export function parseCode(raw, dflt = 'B') {
   if (!raw) return null;
   let s = String(raw).trim().toUpperCase();
   if (s.includes('/')) s = s.split('/').filter(Boolean).pop();
-  const m = s.match(/^([BOL])[-_ ]?([A-Z])[-_ ]?0*(\d{1,5})$/);
+  const m = s.match(/^(?:([BOL])[-_ ]?)?([A-Z])[-_ ]?0*(\d{1,5})$/);
   if (!m) return null;
   const number = parseInt(m[3], 10);
   if (number > 65535) return null;
-  return { type: m[1], area: m[2], number, code: `${m[1]}-${m[2]}${number}` };
+  const type = m[1] || dflt;
+  return { type, area: m[2], number, code: `${type}-${m[2]}${number}` };
 }
 
 export function encodeEpc({ type, area, number, piece }) {

@@ -4,7 +4,7 @@ import { TYPES, parseCode, encodeEpc, decodeEpc, lockPassword, randomKey, pieceN
 import { STATUS, EVENT_LABEL, FAIL_REASONS, addEvent, createItem, tagsOf, eventsOf, saveTag, importItems, toCsv, backup, restore } from './model.js';
 import { BleReader, SimReader } from './reader.js';
 
-const APP_VERSION = '0.2.0';
+const APP_VERSION = '0.2.1';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -54,27 +54,101 @@ const confirmBox = (msg, yes = 'Sim', danger = false) => openDialog(`<p style="m
 const promptBox = (msg, placeholder = '') => openDialog(`<h2>${esc(msg)}</h2><input data-v placeholder="${esc(placeholder)}" autocapitalize="characters"><div class="row" style="margin-top:14px"><button class="grow" data-n>Cancelar</button><button class="grow primary" data-y>OK</button></div>`,
   (d, done) => { const i = $('[data-v]', d); i.focus(); $('[data-y]', d).onclick = () => done(i.value); i.onkeydown = (e) => e.key === 'Enter' && done(i.value); $('[data-n]', d).onclick = () => done(null); });
 
-// QR scanning with the camera (BarcodeDetector: Chrome on Android, works offline)
+// QR scanning with the camera (BarcodeDetector: Chrome on Android, works offline).
+// Draws every code found on top of the image; the one nearest the aim mark is highlighted
+// and accepted once it has been read 3 frames in a row. Tapping a code accepts it at once.
+// Light-on-dark labels are tried on an inverted copy of the frame.
 async function scanQr() {
   if (!('BarcodeDetector' in window)) return (await promptBox('Este browser não lê QR. Escreva o código:', 'B-A12')) || null;
   let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }); }
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } }); }
   catch { toast('Sem acesso à câmara'); return null; }
   const det = new BarcodeDetector({ formats: ['qr_code'] });
+  const inv = document.createElement('canvas'), ictx = inv.getContext('2d', { willReadFrequently: true });
   let stop = false;
-  const res = await openDialog(`<h2>Apontar ao QR</h2><video class="video" playsinline muted></video><div class="row" style="margin-top:12px"><button class="grow" data-n>Cancelar</button><button class="grow" data-t>Escrever código</button></div>`, async (d, done) => {
-    const v = $('video', d); v.srcObject = stream; await v.play().catch(() => {});
+  const res = await openDialog(`<h2>Ler QR</h2>
+    <div class="scanbox"><video class="video" playsinline muted></video><div class="aim"></div><canvas class="overlay"></canvas></div>
+    <p class="small" id="hint" style="min-height:2.6em">Aponte a mira ao código. Se houver vários, toque no que quer.</p>
+    <div class="row"><button class="grow" data-n>Cancelar</button><button class="grow" data-t>Escrever código</button></div>`, async (d, done) => {
+    const v = $('video', d), cv = $('canvas', d), ctx = cv.getContext('2d'), hint = $('#hint', d);
+    v.srcObject = stream; await v.play().catch(() => {});
     $('[data-n]', d).onclick = () => done(null);
     $('[data-t]', d).onclick = () => { stop = true; done('__type__'); };
+    let codes = [], last = '', stable = 0, frame = 0;
+
+    const map = () => {   // video pixel -> overlay pixel (video uses object-fit: cover)
+      const cw = cv.clientWidth, ch = cv.clientHeight, dpr = devicePixelRatio || 1;
+      if (cv.width !== Math.round(cw * dpr)) { cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr); }
+      const k = Math.max(cw / v.videoWidth, ch / v.videoHeight);
+      return { k: k * dpr, ox: ((cw - v.videoWidth * k) / 2) * dpr, oy: ((ch - v.videoHeight * k) / 2) * dpr, dpr };
+    };
+    const draw = (target, final = false) => {
+      const m = map();
+      ctx.clearRect(0, 0, cv.width, cv.height);
+      for (const c of codes) {
+        const on = c === target, ok = !!parseCode(c.rawValue);
+        const pts = c.cornerPoints.map((p) => [m.ox + p.x * m.k, m.oy + p.y * m.k]);
+        ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath();
+        ctx.lineWidth = (on ? 5 : 2.5) * m.dpr; ctx.setLineDash(on ? [] : [8 * m.dpr, 6 * m.dpr]);
+        ctx.strokeStyle = on ? '#22c55e' : ok ? 'rgba(255,255,255,.9)' : 'rgba(255,107,107,.9)';
+        if (on && final) { ctx.fillStyle = 'rgba(34,197,94,.35)'; ctx.fill(); }
+        ctx.stroke(); ctx.setLineDash([]);
+        const label = ok ? parseCode(c.rawValue).code : '?';
+        const x = Math.min(...pts.map((p) => p[0])), y = Math.min(...pts.map((p) => p[1]));
+        ctx.font = `700 ${(on ? 16 : 13) * m.dpr}px system-ui, sans-serif`;
+        const w = ctx.measureText(label).width + 12 * m.dpr, h = (on ? 24 : 20) * m.dpr;
+        ctx.fillStyle = on ? '#22c55e' : ok ? 'rgba(20,24,40,.75)' : 'rgba(194,47,47,.85)';
+        ctx.fillRect(x, Math.max(0, y - h - 4 * m.dpr), w, h);
+        ctx.fillStyle = '#fff'; ctx.fillText(label, x + 6 * m.dpr, Math.max(0, y - h - 4 * m.dpr) + h * 0.72);
+      }
+    };
+    const accept = async (c) => {
+      stop = true; draw(c, true); navigator.vibrate?.(40);
+      hint.innerHTML = `<b style="color:var(--ok)">✓ ${esc(parseCode(c.rawValue)?.code || c.rawValue)}</b>`;
+      await new Promise((r) => setTimeout(r, 450)); done(c.rawValue);
+    };
+    cv.onclick = (e) => {   // tap a code to choose it
+      const m = map(), r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * m.dpr, y = (e.clientY - r.top) * m.dpr;
+      const hit = codes.find((c) => { const b = c.boundingBox; return x >= m.ox + b.left * m.k - 20 && x <= m.ox + b.right * m.k + 20 && y >= m.oy + b.top * m.k - 20 && y <= m.oy + b.bottom * m.k + 20; });
+      if (hit && parseCode(hit.rawValue)) accept(hit);
+      else if (hit) toast(`Código não reconhecido: ${hit.rawValue}`);
+    };
+
     while (!stop && dlg.open) {
-      try { const c = await det.detect(v); if (c.length) { done(c[0].rawValue); break; } } catch {}
-      await new Promise((r) => setTimeout(r, 150));
+      try {
+        if (v.videoWidth) {
+          frame++;
+          let found = await det.detect(v);
+          if (!found.length || frame % 3 === 0) {   // light-on-dark labels: try the inverted frame
+            if (inv.width !== v.videoWidth) { inv.width = v.videoWidth; inv.height = v.videoHeight; }
+            ictx.filter = 'invert(1)'; ictx.drawImage(v, 0, 0);
+            const more = await det.detect(inv);
+            for (const c of more) if (!found.some((f) => f.rawValue === c.rawValue)) found = [...found, c];
+          }
+          codes = found;
+          const cx = v.videoWidth / 2, cy = v.videoHeight / 2;
+          const target = codes.filter((c) => parseCode(c.rawValue))
+            .sort((a, b) => dist(a, cx, cy) - dist(b, cx, cy))[0];
+          if (stop) break;
+          draw(target);
+          if (!codes.length) { hint.textContent = 'Aponte a mira ao código. Se houver vários, toque no que quer.'; stable = 0; last = ''; }
+          else if (!target) hint.textContent = `Código não reconhecido: ${codes[0].rawValue}`;
+          else {
+            const code = parseCode(target.rawValue).code;
+            stable = target.rawValue === last ? stable + 1 : 1; last = target.rawValue;
+            hint.innerHTML = `A ler <b>${esc(code)}</b>${codes.length > 1 ? ` · ${codes.length} códigos à vista: toque noutro para o escolher` : ''}`;
+            if (stable >= 3) { await accept(target); break; }
+          }
+        }
+      } catch {}
+      await new Promise((r) => setTimeout(r, 120));
     }
   });
   stop = true; stream.getTracks().forEach((t) => t.stop());
   if (res === '__type__') return (await promptBox('Código do item', 'B-A12')) || null;
   return res || null;
 }
+const dist = (c, x, y) => { const b = c.boundingBox; return Math.hypot(b.x + b.width / 2 - x, b.y + b.height / 2 - y); };
 
 // photo: <input capture>, resized to max 1280 px JPEG
 function takePhoto() {
@@ -205,7 +279,7 @@ views.identify = async () => {
     $('#res').innerHTML = html + '</div>';
     $$('#res [data-c]').forEach((li) => (li.onclick = () => go('item', li.dataset.c)));
   };
-  const showCode = (raw) => { const p = parseCode(raw); if (!p) return raw && toast('Código não reconhecido'); beep(); S.found = [{ epc: encodeEpc({ ...p, piece: 0 }), tid: 'qr', qr: true }]; show(); };
+  const showCode = (raw) => { const p = parseCode(raw); if (!p) return raw && toast(`Código não reconhecido: ${raw}`); beep(); S.found = [{ epc: encodeEpc({ ...p, piece: 0 }), tid: 'qr', qr: true }]; show(); };
   const read = async () => {
     if (S.busy) return; S.busy = true; $('#read').disabled = true;
     try { const tags = await readTags(); if (tags) { S.found = tags; beep(tags.some((t) => decodeEpc(t.epc))); } }
